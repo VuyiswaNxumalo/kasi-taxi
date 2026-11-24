@@ -128,6 +128,51 @@ function reportBar(rankId) {
     h('p', { class: 'muted' }, 'Reports count for 45 minutes. Short ≈ 5 min wait, Medium ≈ 15, Long ≈ 30 or more.'));
 }
 
+// One stop per line: "Name, minutes from the rank, what to do after getting off". Server re-checks everything.
+function linesToStops(text) {
+  return String(text || '').split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
+    const parts = line.split(',').map((x) => x.trim());
+    return { name: parts[0], minutes_from_rank: parts[1], note: parts.slice(2).join(', ') };
+  });
+}
+const stopsToLines = (stops) => stops.map((s) => [s.name, s.minutes_from_rank, s.note].filter((x) => x !== null && x !== '').join(', ')).join('\n');
+
+function stopsBlock(r) {
+  const n = r.stops.length;
+  if (n === 0) {
+    return h('div', { class: 'stops-empty' },
+      h('p', { class: 'muted' }, 'Stops on the way have not been added yet. Ask the marshal or the driver where to get off for your place.'));
+  }
+  const hit = r.matched_stop ? r.stops.find((x) => x.id === r.matched_stop) : null;
+  return h('div', {},
+    hit ? h('p', { class: 'notice' }, `This taxi passes ${hit.name}: stop ${hit.position} of ${n}, about ${hit.minutes_from_rank} min after leaving the rank.`) : null,
+    h('p', { class: 'report-title' }, 'Stops on the way'),
+    h('ol', { class: 'stops' }, r.stops.map((st) =>
+      h('li', { class: st.id === r.matched_stop ? 'stop-hit' : '' },
+        h('span', { class: 'stop-name' }, st.name),
+        h('span', { class: 'muted' }, ` · ${st.minutes_from_rank} min`),
+        st.note ? h('span', { class: 'stop-note' }, st.note) : null))));
+}
+
+function stopsEditor(r, onDone) {
+  const ta = h('textarea', { id: `stops-${r.id}`, rows: 6, maxlength: 2000, placeholder: 'Tembisa Hospital, 12, Hospital is across the road\nMidrand Gautrain Station, 30, Change here for the train' }, stopsToLines(r.stops));
+  const msg = h('p', { class: 'notice', hidden: true, role: 'status' });
+  return h('form', { class: 'plan', novalidate: true, onsubmit: async (ev) => {
+    ev.preventDefault();
+    try {
+      const res = await api('POST', `/routes/${r.id}/stops`, { stops: linesToStops(ta.value) });
+      toast(res.status === 'approved' ? 'Stops published. Thank you!' : 'Thank you! An admin will check the stops and publish them.');
+      onDone();
+    } catch (e) { msg.textContent = e.message; msg.className = 'notice error'; msg.hidden = false; }
+  } },
+    h('div', { class: 'field' },
+      h('label', { for: ta.id }, 'Stops in the order the taxi passes them'),
+      ta,
+      h('p', { class: 'hint' }, 'One stop per line: name, minutes after leaving the rank, and (optional) what to do after getting off. Use landmarks people know. No commas inside a name. Only add stops you have used yourself.')),
+    msg,
+    h('button', { type: 'submit', class: 'btn btn-primary btn-wide' }, 'Submit stops'));
+}
+
 function fact(label, value) {
   return h('div', { class: 'fact' }, h('dt', {}, label), h('dd', {}, value));
 }
@@ -147,6 +192,14 @@ function routeCard(r, { showRank = true } = {}) {
     } catch (e) { toast(e.message, true); }
   } }, 'Still true ✓');
 
+  const editPanel = h('div');
+  const editBtn = atLeast('contributor')
+    ? h('button', { type: 'button', class: 'btn', onclick: () => {
+      if (editPanel.firstChild) return editPanel.replaceChildren();
+      editPanel.replaceChildren(stopsEditor(r, () => { editPanel.replaceChildren(); refresh(); }));
+    } }, r.stops.length ? 'Fix the stops' : 'Add the stops')
+    : null;
+
   const planBtn = h('button', { type: 'button', class: 'btn btn-primary', onclick: () => {
     if (panel.firstChild) return panel.replaceChildren();
     panel.replaceChildren(planForm(r));
@@ -165,9 +218,11 @@ function routeCard(r, { showRank = true } = {}) {
       fact('Last taxi', r.last_taxi),
       fact('Trip', `${r.ride_minutes} min`)),
     r.peak_start ? h('p', { class: 'muted' }, `Busy ${r.peak_start} to ${r.peak_end}: queues are usually about ${r.peak_wait_min} min.`) : null,
+    stopsBlock(r),
     liveChip(r.live),
     h('p', { class: 'muted' }, confirmedText),
-    h('div', { class: 'actions' }, planBtn, confirmBtn),
+    h('div', { class: 'actions' }, planBtn, confirmBtn, editBtn),
+    editPanel,
     panel);
 }
 
@@ -175,17 +230,24 @@ function planForm(r) {
   const out = h('div');
   const arrive = h('input', { id: `arrive-${r.id}`, type: 'time', required: true, value: store.get('arriveBy', '08:00') });
   const walk = h('input', { id: `walk-${r.id}`, type: 'number', min: 0, max: 120, inputmode: 'numeric', value: store.get('walkMin', '10') });
+  const getOff = r.stops.length
+    ? h('select', { id: `off-${r.id}` },
+      h('option', { value: '' }, `The last stop (${r.destination})`),
+      r.stops.map((st) => h('option', { value: st.id, selected: st.id === r.matched_stop }, `${st.name} (${st.minutes_from_rank} min)`)))
+    : null;
   const form = h('form', { class: 'plan', novalidate: true, onsubmit: async (ev) => {
     ev.preventDefault();
     store.set('arriveBy', arrive.value); store.set('walkMin', walk.value);
     try {
-      const res = await api('GET', `/plan?route_id=${r.id}&arrive_by=${encodeURIComponent(arrive.value)}&walk=${encodeURIComponent(walk.value || '10')}`);
+      const stopPart = getOff && getOff.value ? `&stop_id=${encodeURIComponent(getOff.value)}` : '';
+      const res = await api('GET', `/plan?route_id=${r.id}&arrive_by=${encodeURIComponent(arrive.value)}&walk=${encodeURIComponent(walk.value || '10')}${stopPart}`);
       out.replaceChildren(planResult(res, arrive.value));
     } catch (e) { out.replaceChildren(h('p', { class: 'notice error' }, e.message)); }
   } },
     h('div', { class: 'row' },
       h('div', { class: 'field' }, h('label', { for: arrive.id }, 'I must arrive by'), arrive),
       h('div', { class: 'field' }, h('label', { for: walk.id }, 'Walk to rank (min)'), walk)),
+    getOff ? h('div', { class: 'field' }, h('label', { for: getOff.id }, 'Where will you get off?'), getOff) : null,
     h('button', { type: 'submit', class: 'btn btn-primary btn-wide' }, 'Work it out'),
     out);
   return form;
@@ -200,12 +262,16 @@ function planResult(res, arriveBy) {
   }[p.waitSource];
   const bad = !p.feasible;
   return h('div', {},
-    h('p', { class: 'muted' }, `To get to ${res.route.destination} by ${arriveBy}:`),
+    h('p', { class: 'muted' }, `To get to ${res.get_off ? res.get_off.name : res.route.destination} by ${arriveBy}:`),
     h('p', { class: 'plan-big' }, `Leave home at ${p.leaveHome}`),
     h('ol', { class: 'plan-steps' },
       h('li', {}, `Be at ${res.route.rank_name} by ${p.atRank}`),
       h('li', {}, `Your taxi leaves around ${p.departTime}`),
-      h('li', {}, `You arrive around ${p.expectedArrival}`)),
+      h('li', {}, `You arrive${res.get_off ? ` at ${res.get_off.name}` : ''} around ${p.expectedArrival}`)),
+    res.get_off ? h('div', { class: 'getoff' },
+      h('p', { class: 'getoff-title' }, `Get off at ${res.get_off.name}`),
+      h('p', {}, `Stop ${res.get_off.position} of ${res.get_off.total_stops}. Tell the driver or the person next to you: "${res.get_off.say}"`),
+      res.get_off.note ? h('p', {}, `After you get off: ${res.get_off.note}`) : null) : null,
     h('p', { class: 'muted' }, `Includes about ${p.waitMinutes} min in the queue, based on ${reason}, plus 10 min to spare.`),
     ...p.warnings.map((w) => h('p', { class: 'warn' + (bad ? ' bad' : '') }, w)),
     res.route.is_sample ? h('p', { class: 'muted' }, 'This route is sample data. Real times may differ.') : null);
@@ -381,6 +447,8 @@ async function viewAdd() {
       destination: val('rdest'), fare_rands: val('rfare'), first_taxi: val('rfirst'), last_taxi: val('rlast'),
       ride_minutes: val('rride'), peak_start: val('rps'), peak_end: val('rpe'), peak_wait_min: val('rpw'),
     };
+    const stopLines = linesToStops(val('rstops'));
+    if (stopLines.length) route.stops = stopLines;
     try {
       let res;
       if (pick.value === 'new') {
@@ -402,7 +470,11 @@ async function viewAdd() {
       h('div', { class: 'row' }, numberField('rfare', 'Fare (R, optional)', { min: 0, max: 1000 }), numberField('rride', 'Trip length (min)', { min: 1, max: 600 })),
       h('div', { class: 'row' }, timeField('rfirst', 'First taxi'), timeField('rlast', 'Last taxi')),
       h('p', { class: 'muted' }, 'Busy time (optional, but this is what helps people plan):'),
-      h('div', { class: 'row-3' }, timeField('rps', 'Busy from'), timeField('rpe', 'Busy until'), numberField('rpw', 'Wait (min)', { min: 0, max: 180 }))),
+      h('div', { class: 'row-3' }, timeField('rps', 'Busy from'), timeField('rpe', 'Busy until'), numberField('rpw', 'Wait (min)', { min: 0, max: 180 })),
+      h('div', { class: 'field' },
+        h('label', { for: 'rstops' }, 'Stops on the way (optional, this stops people getting off in the wrong place)'),
+        h('textarea', { id: 'rstops', rows: 5, maxlength: 2000, placeholder: 'Tembisa Hospital, 12, Hospital is across the road\nMidrand Gautrain Station, 30, Change here for the train' }),
+        h('p', { class: 'hint' }, 'One stop per line: name, minutes after leaving the rank, what to do after getting off (optional). Use landmarks people know.'))),
     msg,
     h('button', { type: 'submit', class: 'btn btn-primary btn-wide' }, 'Submit'));
   pick.addEventListener('change', () => { newRank.hidden = pick.value !== 'new'; });
@@ -415,9 +487,10 @@ async function viewAdd() {
     h('p', { class: 'muted' }, state.user.role === 'admin' ? 'As an admin, what you add is published straight away.' : 'An admin checks each submission before it goes public. Only add what you have seen yourself.'),
     form,
     h('h2', {}, 'Your submissions'),
-    mine.ranks.length + mine.routes.length === 0 ? h('p', { class: 'muted' }, 'Nothing yet.') : h('div', {},
+    mine.ranks.length + mine.routes.length + mine.stop_lists.length === 0 ? h('p', { class: 'muted' }, 'Nothing yet.') : h('div', {},
       mine.ranks.map((r) => h('p', {}, `Rank: ${r.name} (${r.area}): ${statusText[r.status]}`)),
-      mine.routes.map((r) => h('p', {}, `Route: ${r.rank_name} to ${r.destination}: ${statusText[r.status]}`))));
+      mine.routes.map((r) => h('p', {}, `Route: ${r.rank_name} to ${r.destination}: ${statusText[r.status]}`)),
+      mine.stop_lists.map((r) => h('p', {}, `Stops: ${r.rank_name} to ${r.destination}: ${statusText[r.status]}`))));
 }
 
 // ---------- admin ----------
@@ -430,11 +503,23 @@ async function viewReview() {
   const buttons = (kind, id) => h('div', { class: 'actions' },
     h('button', { type: 'button', class: 'btn btn-ok', onclick: () => decide(kind, id, 'approve') }, 'Approve'),
     h('button', { type: 'button', class: 'btn btn-danger', onclick: () => decide(kind, id, 'reject') }, 'Reject'));
-  const routeLine = (r) => h('p', { class: 'muted' }, `To ${r.destination}: ${r.first_taxi} to ${r.last_taxi}, ${r.ride_minutes} min${r.fare_rands != null ? `, R${r.fare_rands}` : ''}${r.peak_start ? `, busy ${r.peak_start}-${r.peak_end} (~${r.peak_wait_min} min wait)` : ''}`);
+  const stopLine = (st) => `${st.position}. ${st.name}, ${st.minutes_from_rank} min${st.note ? `, ${st.note}` : ''}`;
+  const routeLine = (r) => h('div', {},
+    h('p', { class: 'muted' }, `To ${r.destination}: ${r.first_taxi} to ${r.last_taxi}, ${r.ride_minutes} min${r.fare_rands != null ? `, R${r.fare_rands}` : ''}${r.peak_start ? `, busy ${r.peak_start}-${r.peak_end} (~${r.peak_wait_min} min wait)` : ''}`),
+    r.stops && r.stops.length ? h('ol', { class: 'stops' }, r.stops.map((st) => h('li', {}, stopLine(st)))) : null);
 
   fill(root,
     h('h2', {}, 'Waiting for review'),
-    data.ranks.length + data.routes.length === 0 ? h('div', { class: 'empty' }, 'Nothing to review. All caught up.') : null,
+    data.ranks.length + data.routes.length + data.stop_proposals.length === 0 ? h('div', { class: 'empty' }, 'Nothing to review. All caught up.') : null,
+    data.stop_proposals.map((p) => h('article', { class: 'card' },
+      h('h3', {}, `New stops: ${p.rank_name} to ${p.destination}`),
+      h('p', { class: 'muted' }, `from ${p.submitted_by || 'unknown'}`),
+      h('p', { class: 'report-title' }, 'Proposed'),
+      h('ol', { class: 'stops' }, p.proposed.map((st) => h('li', {}, stopLine(st)))),
+      h('p', { class: 'report-title' }, 'Live now'),
+      p.current.length ? h('ol', { class: 'stops' }, p.current.map((st) => h('li', {}, stopLine(st)))) : h('p', { class: 'muted' }, 'No stops listed yet.'),
+      p.current.length ? h('p', { class: 'muted' }, 'Approving replaces the live list.') : null,
+      buttons('stop-proposals', p.id))),
     data.ranks.map((k) => h('article', { class: 'card' },
       h('h3', {}, `New rank: ${k.name}`), h('p', { class: 'muted' }, `${k.area} · from ${k.submitted_by || 'unknown'}`),
       k.routes.map(routeLine),

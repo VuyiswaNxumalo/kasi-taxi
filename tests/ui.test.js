@@ -174,3 +174,100 @@ test('wrong password shows an error; sign-up creates a commuter', async () => {
     await page.waitFor(() => /Hi, Newcomer/.test(page.text()) && /commuter/.test(page.text()), 'account page');
   } finally { page.close(); await close(); }
 });
+
+test('newcomer searches a landmark, sees the stops, and is told where to get off and what to say', async () => {
+  const { base, close } = await startServer();
+  const page = await openPage(base);
+  try {
+    page.set('#dest', 'Rosebank Mall');
+    page.submit(page.doc.querySelector('#view form'));
+    await page.waitFor(() => page.all('article.card').length > 0, 'results for a stop name');
+    assert.match(page.text(), /This taxi passes Rosebank Mall: stop 4 of 4, about 55 min/);
+    assert.ok(page.all('.stops li').length >= 4, 'stops listed in order');
+    assert.ok(page.doc.querySelector('.stop-hit').textContent.includes('Rosebank Mall'), 'matching stop highlighted');
+    const names = page.all('.stops .stop-name').map((e) => e.textContent);
+    assert.deepStrictEqual(names.slice(0, 2), ['Tembisa Hospital', 'Midrand Gautrain Station']);
+
+    // Searching a stop in the MIDDLE of the route still finds the taxi, and the picker pre-selects it.
+    page.set('#dest', 'Midrand Gautrain');
+    page.submit(page.doc.querySelector('#view form'));
+    await page.waitFor(() => /passes Midrand Gautrain Station: stop 2 of 4/.test(page.text()), 'mid-route match');
+    page.button('When should I leave?').click();
+    await page.waitFor(() => page.doc.querySelector('.plan select'), 'get-off picker');
+    const select = page.doc.querySelector('.plan select');
+    assert.strictEqual(select.options[select.selectedIndex].textContent, 'Midrand Gautrain Station (30 min)');
+    page.doc.querySelector('.plan input[type=time]').value = '08:00';
+    page.submit(page.doc.querySelector('.plan'));
+    await page.waitFor(() => page.doc.querySelector('.getoff'), 'get-off box');
+    const box = page.doc.querySelector('.getoff').textContent;
+    assert.match(box, /Get off at Midrand Gautrain Station/);
+    assert.match(box, /Stop 2 of 4/);
+    assert.match(box, /Please drop me at Midrand Gautrain Station\./);
+    assert.match(box, /After you get off: Change here for the train to Rosebank/);
+    assert.match(page.text(), /You arrive at Midrand Gautrain Station around/);
+  } finally { page.close(); await close(); }
+});
+
+test('a route with no stops says so honestly instead of inventing any', async () => {
+  const { base, close } = await startServer();
+  const page = await openPage(base);
+  try {
+    page.set('#dest', 'Randburg');
+    page.submit(page.doc.querySelector('#view form'));
+    await page.waitFor(() => page.all('article.card').length > 0, 'results');
+    // The taxi that ENDS in Randburg has no stops listed; the CBD taxi that merely passes it does.
+    const endsHere = page.all('article.card').find((c) => c.textContent.includes('To Randburg'));
+    assert.ok(endsHere, 'card for the route that ends in Randburg');
+    assert.match(endsHere.textContent, /Stops on the way have not been added yet/);
+    assert.strictEqual(endsHere.querySelectorAll('.stops li').length, 0);
+    const passesHere = page.all('article.card').find((c) => c.textContent.includes('To Johannesburg CBD'));
+    assert.ok(passesHere && passesHere.querySelectorAll('.stops li').length === 3, 'CBD taxi shows its stops');
+    assert.ok(!page.button('Add the stops'), 'visitors cannot add stops');
+  } finally { page.close(); await close(); }
+});
+
+test('contributor adds stops, admin approves, newcomer sees them; hostile stop text stays text', async () => {
+  const { base, close } = await startServer();
+  const contributor = await openPage(base);
+  const admin = await openPage(base);
+  const visitor = await openPage(base);
+  try {
+    await contributor.login('contributor1', 'Contrib#2026');
+    contributor.set('#dest', 'Randburg');
+    contributor.submit(contributor.doc.querySelector('#view form'));
+    await contributor.waitFor(() => contributor.button('Add the stops'), 'add stops button');
+    contributor.button('Add the stops').click();
+    await contributor.waitFor(() => contributor.doc.querySelector('textarea[id^=stops-]'), 'stops editor');
+
+    // Bad input is explained, in plain words.
+    contributor.set('textarea[id^=stops-]', 'Clinic, 20\nShops, 10');
+    contributor.submit(contributor.doc.querySelector('form.plan'));
+    await contributor.waitFor(() => /more than the stop before it/.test(contributor.text()), 'order error shown');
+
+    const evil = '<img src=x onerror="window.__xss=1">Shop';
+    contributor.set('textarea[id^=stops-]', `Randburg Clinic, 8, Clinic is behind the garage\n${evil}, 15, Walk to the mall\nRandburg Square, 22`);
+    contributor.submit(contributor.doc.querySelector('form.plan'));
+    await contributor.waitFor(() => /An admin will check the stops/.test(contributor.doc.getElementById('toast').textContent), 'submitted for review');
+
+    // Still hidden from the public while pending.
+    visitor.set('#dest', 'Randburg Clinic');
+    visitor.submit(visitor.doc.querySelector('#view form'));
+    await visitor.waitFor(() => visitor.text().includes('No taxis to "Randburg Clinic"'), 'hidden while pending');
+
+    await admin.login('admin1', 'Admin#2026');
+    admin.button('Review').click();
+    await admin.waitFor(() => admin.text().includes('New stops:'), 'stop proposal visible to admin');
+    assert.match(admin.text(), /1\. Randburg Clinic, 8 min, Clinic is behind the garage/);
+    assert.match(admin.text(), /No stops listed yet/);
+    assert.ok(admin.text().includes('<img src=x'), 'hostile text shown literally');
+    assert.strictEqual(admin.doc.querySelector('#view img'), null);
+    assert.strictEqual(admin.window.__xss, undefined);
+    admin.button('Approve').click();
+    await admin.waitFor(() => admin.text().includes('Nothing to review'), 'approved');
+
+    visitor.submit(visitor.doc.querySelector('#view form'));
+    await visitor.waitFor(() => /passes Randburg Clinic: stop 1 of 3/.test(visitor.text()), 'public after approval');
+    assert.strictEqual(visitor.doc.querySelector('#view img'), null);
+    assert.strictEqual(visitor.window.__xss, undefined);
+  } finally { contributor.close(); admin.close(); visitor.close(); await close(); }
+});

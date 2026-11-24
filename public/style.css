@@ -109,7 +109,7 @@ p { margin: 0 0 10px; }
 .field { margin: 0 0 12px; }
 .field label { display: block; font-weight: 600; margin-bottom: 4px; }
 .field .hint { font-size: .85rem; color: var(--muted); margin-top: 3px; }
-input, select {
+input, select, textarea {
   width: 100%; min-height: 48px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--muted);
   background: var(--card); color: var(--ink); font: inherit;
 }
@@ -140,3 +140,17 @@ legend { font-weight: 700; padding: 0 6px; }
 
 @media (min-width: 520px) { .facts { grid-template-columns: repeat(4, 1fr); } }
 @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+
+textarea {
+  width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--muted);
+  background: var(--card); color: var(--ink); font: inherit; resize: vertical; min-height: 110px;
+}
+.stops { margin: 0 0 10px; padding-left: 24px; }
+.stops li { padding: 4px 0; }
+.stop-name { font-weight: 700; }
+.stop-note { display: block; color: var(--muted); font-size: .88rem; }
+.stop-hit { background: var(--short-bg); border-radius: 8px; padding-left: 6px; margin-left: -6px; }
+.stops-empty { margin: 0 0 6px; }
+.getoff { background: var(--short-bg); color: var(--ink); border-left: 5px solid var(--short); border-radius: 10px; padding: 10px 12px; margin: 8px 0; }
+.getoff p { margin: 0 0 6px; }
+.getoff-title { font-weight: 800; font-size: 1.1rem; }

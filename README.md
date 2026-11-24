@@ -16,6 +16,7 @@ People who move into a new township, or start a new job in the city, have no way
 
 - **Destination-first search.** Type where you are going, get ranks that serve it, nearest first if you share your location.
 - **"When should I leave?"** Enter the time you must arrive. The app works backwards: trip length, queue time, walking time and a 10-minute buffer, and tells you when to leave home. It warns you if the first taxi is too late or the last taxi is too early.
+- **Where to get off.** Each route lists the stops the taxi passes, in order, using landmarks people know. Search a landmark ("Midrand Gautrain") and you find every taxi that *passes* it, not only those that end there. The trip planner then tells you which stop to get off at, how long that takes, what to say ("Please drop me at...") and what to do after getting off. Where nobody has added stops yet, the app says so instead of guessing.
 - **Live queue reports.** People waiting in the queue tap one button (*No queue / Short / Medium / Long*). Reports expire after 45 minutes, one person counts once per rank, and the app shows how many people reported and how recently.
 - **Honest data.** Every route shows how many people confirmed it ("Still true ✓") in the last 30 days. Nothing pretends to be more certain than it is.
 - **Community-built, moderated.** Contributors add ranks and routes; an admin approves them before they go public.
@@ -40,6 +41,9 @@ You can also create your own commuter account with **Log in → New here? Create
 3. **Contributor:** Log out, log in as `contributor1`. Open **Add**, choose *A rank that is not listed yet*, fill in a rank and a route, and submit. It says it is waiting for review and does not appear in public search.
 4. **Admin:** Log out, log in as `admin1`. Open **Review**, approve the submission. Search for its destination: it is now public.
 
+5. **Where to get off:** Search `Rosebank Mall` or `Midrand Gautrain`. The matching stop is highlighted in the list of stops. Tap **When should I leave?**, enter `08:00`, and note that *Where will you get off?* is already set. The result says which stop, what to tell the driver, and what to do after.
+6. **Add stops (Contributor):** Search `Randburg`. The taxi that ends there has no stops listed. As `contributor1` tap **Add the stops** and enter lines like `Randburg Clinic, 8, Clinic is behind the garage`. As `admin1`, open **Review** and approve. The stops are now public.
+
 ### Important: all data in this demo is made up
 
 The four ranks and their routes are **sample data** (marked `SAMPLE` in the app) written for demonstration. They are not verified facts about real taxi ranks. Real data is meant to come from commuters and local contributors. The app contains no real personal data.
@@ -51,7 +55,7 @@ Needs Node.js 22.13 or newer.
 ```bash
 npm install
 npm start          # http://localhost:3000
-npm test           # 23 tests: planner logic, API and permissions, and the screens
+npm test           # 31 tests: planner logic, API and permissions, and the screens
 ```
 
 The database is a single SQLite file (`kasi-taxi.db`), created and seeded on first start.
@@ -72,12 +76,12 @@ Free-tier trade-offs to know about: the service sleeps when idle, so the first v
 
 ```
 server.js        Express app: all API routes, permission checks, security headers
-db.js            SQLite schema (users, sessions, ranks, routes, confirmations, queue_reports)
+db.js            SQLite schema (users, sessions, ranks, routes, route_stops, stop_proposals, confirmations, queue_reports)
 auth.js          Password hashing (scrypt) and sessions
 seed.js          Sample ranks and the three test accounts
 lib/plan.js      The "when should I leave?" calculation (pure functions)
 lib/queue.js     Turns recent reports into one summary (mode of one-report-per-person)
-lib/validate.js  Input checks for everything that comes from the browser
+lib/validate.js  Input checks for everything that comes from the browser (including stop lists)
 lib/ratelimit.js Simple in-memory limiter for logins and sign-ups
 public/          The mobile-first front end: plain HTML, CSS and JavaScript
 tests/           Planner, API and browser-style UI tests
@@ -88,6 +92,7 @@ tests/           Planner, API and browser-style UI tests
 - **A route is the unit of data** (rank + destination + fare + first/last taxi + busy window), because the questions people ask are about getting somewhere, not about ranks in the abstract.
 - **Live reports are a bonus layer, not the foundation.** A rank with no reports still gives a useful answer from the confirmed route data. The app says plainly when nobody has reported.
 - **Reports are hard to game:** one person counts once per rank, the most common answer wins, a 5-minute cooldown per rank, a 12-per-hour cap, and everything expires after 45 minutes.
+- **Stops are landmarks in order, not a drawn line.** There is no official data on informal taxi routes and drivers sometimes change them, so the first version stores an ordered list of landmarks with minutes from the rank. It answers "where do I get off?" without pretending to know exact paths. Stop lists are validated (minutes must strictly increase and cannot exceed the trip length), proposed by contributors and approved by an admin before replacing the live list.
 - **Moderation before publishing.** New ranks and routes from contributors are invisible until an admin approves them. Rejecting hides them again.
 - **Plain HTML, CSS and JavaScript, no framework**, so it loads fast on weak mobile data and every line can be explained.
 
@@ -97,7 +102,8 @@ Passwords are salted and hashed with scrypt; sessions are random tokens in `Http
 
 ## Known limits and what comes next
 
-- No map yet. Distance sorting works, but a map of ranks (OpenStreetMap) would help people find the rank on foot.
+- No map yet. Stops are a list of landmarks. A next step is tracing the route on an OpenStreetMap map once there are enough confirmed stops, and letting commuters confirm individual stops, not just whole routes.
+- Stops share the route's "Still true" confirmation. Confirming single stops would show which ones people trust.
 - Queue levels describe how long the line is; they do not yet cover "no taxis at all at the rank".
 - Only contributors can propose new routes. A next step is letting any user suggest a change and have others vote on it.
 - Free hosting wipes the database on restart; a persistent free database (for example Postgres) is the next step for real use.
