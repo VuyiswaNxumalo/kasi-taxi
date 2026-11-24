@@ -222,3 +222,149 @@ test('writes must be JSON, and nothing sensitive leaks from the API', async () =
     assert.strictEqual(health.headers.get('x-powered-by'), null);
   } finally { await close(); }
 });
+
+// ---------- stops: where to get off ----------
+const stops = [
+  { name: 'Test Clinic', minutes_from_rank: 10, note: 'Opposite the taxi rank' },
+  { name: 'Test Mall', minutes_from_rank: 20, note: 'Walk 3 min to the station' },
+  { name: 'Test Town Rank', minutes_from_rank: 30 },
+];
+
+test('sample routes carry stops, and searching a stop name finds the route that passes it', async () => {
+  const { base, close } = await start();
+  try {
+    const call = client(base);
+    const byStop = await call('GET', '/api/search?destination=' + encodeURIComponent('rosebank mall'));
+    assert.strictEqual(byStop.status, 200);
+    assert.ok(byStop.json.results.length >= 1);
+    const hit = byStop.json.results[0];
+    assert.ok(hit.stops.length >= 2);
+    assert.deepStrictEqual(hit.stops.map((s) => s.position), hit.stops.map((_, i) => i + 1));
+    assert.ok(hit.stops.some((s) => s.name === 'Rosebank Mall'));
+    assert.ok(hit.matched_stop);
+    // Searching a mid-route stop finds routes that PASS it, not only routes that end there.
+    const mid = await call('GET', '/api/search?destination=' + encodeURIComponent('Midrand Gautrain'));
+    assert.ok(mid.json.results.some((r) => r.destination === 'Rosebank' && r.match === 'stop'));
+    // Suggestions include stop names.
+    const sug = await call('GET', '/api/destinations?q=gautrain');
+    assert.ok(sug.json.destinations.some((d) => /Gautrain/.test(d)));
+  } finally { await close(); }
+});
+
+test('plan with a stop: the ride ends at that stop, and the response says what to tell the driver', async () => {
+  const { base, close } = await start();
+  try {
+    const call = client(base);
+    const r = (await call('GET', '/api/search?destination=rosebank')).json.results.find((x) => x.rank_name.includes('Ivory Park') && x.destination === 'Rosebank');
+    const sandton = r.stops.find((s) => s.name === 'Sandton City'); // 42 min from the rank in the sample data
+    const full = await call('GET', `/api/plan?route_id=${r.id}&arrive_by=13:00&walk=10`);
+    const partial = await call('GET', `/api/plan?route_id=${r.id}&arrive_by=13:00&walk=10&stop_id=${sandton.id}`);
+    assert.strictEqual(partial.status, 200);
+    assert.strictEqual(partial.json.get_off.name, 'Sandton City');
+    assert.strictEqual(partial.json.get_off.say, 'Please drop me at Sandton City.');
+    assert.strictEqual(partial.json.get_off.total_stops, r.stops.length);
+    // Riding 42 min instead of 55 means the taxi must leave 13 minutes later.
+    const toMin = (t) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3));
+    assert.strictEqual(toMin(partial.json.plan.departTime) - toMin(full.json.plan.departTime), 13);
+    // A stop from a different route is refused.
+    const other = (await call('GET', '/api/search?destination=marble')).json.results[0].stops[0];
+    assert.strictEqual((await call('GET', `/api/plan?route_id=${r.id}&arrive_by=13:00&stop_id=${other.id}`)).status, 400);
+    assert.strictEqual((await call('GET', `/api/plan?route_id=${r.id}&arrive_by=13:00&stop_id=abc`)).status, 400);
+  } finally { await close(); }
+});
+
+test('stop validation: order, size, minutes and note length', async () => {
+  const { base, close } = await start();
+  try {
+    const admin = client(base);
+    await admin('POST', '/api/login', { username: 'admin1', password: 'Admin#2026' });
+    const id = 1; // ride_minutes = 55
+    const post = (s) => admin('POST', `/api/routes/${id}/stops`, { stops: s });
+    assert.strictEqual((await post('nope')).status, 400);
+    assert.strictEqual((await post([])).status, 400);
+    assert.strictEqual((await post(Array.from({ length: 16 }, (_, i) => ({ name: 'Stop ' + i, minutes_from_rank: i + 1 })))).status, 400);
+    assert.match((await post([{ name: 'A stop', minutes_from_rank: 20 }, { name: 'B stop', minutes_from_rank: 20 }])).json.error, /more than the stop before/);
+    assert.match((await post([{ name: 'A stop', minutes_from_rank: 99 }])).json.error, /1 to 55/); // cannot exceed the trip length
+    assert.strictEqual((await post([{ name: 'A', minutes_from_rank: 5 }])).status, 400);           // name too short
+    assert.strictEqual((await post([{ name: 'A stop', minutes_from_rank: 5, note: 'x'.repeat(121) }])).status, 400);
+    assert.strictEqual((await post([{ name: 'A stop', minutes_from_rank: 5.5 }])).status, 400);
+  } finally { await close(); }
+});
+
+test('contributor proposes stops, admin approves, public sees them; rejection changes nothing', async () => {
+  const { base, close } = await start();
+  try {
+    const commuter = client(base), contributor = client(base), admin = client(base), anon = client(base);
+    await commuter('POST', '/api/login', { username: 'commuter1', password: 'Commuter#2026' });
+    await contributor('POST', '/api/login', { username: 'contributor1', password: 'Contrib#2026' });
+    await admin('POST', '/api/login', { username: 'admin1', password: 'Admin#2026' });
+
+    // Sandton from the Cosmo City sample rank: a 30 minute trip with no sample stops.
+    const midrand = (await anon('GET', '/api/search?destination=sandton')).json.results.find((r) => r.rank_name.includes('Cosmo'));
+    assert.deepStrictEqual(midrand.stops, []);
+
+    assert.strictEqual((await commuter('POST', `/api/routes/${midrand.id}/stops`, { stops })).status, 403);
+    assert.strictEqual((await anon('POST', `/api/routes/${midrand.id}/stops`, { stops })).status, 401);
+
+    const first = await contributor('POST', `/api/routes/${midrand.id}/stops`, { stops: stops.map((s) => ({ ...s, minutes_from_rank: s.minutes_from_rank - 5 + 1 })) });
+    assert.strictEqual(first.json.status, 'pending');
+    const second = await contributor('POST', `/api/routes/${midrand.id}/stops`, { stops }); // replaces their first proposal
+    assert.strictEqual(second.json.status, 'pending');
+
+    // Nothing is public yet.
+    assert.deepStrictEqual((await anon('GET', `/api/search?destination=sandton`)).json.results.find((r) => r.id === midrand.id).stops, []);
+
+    assert.strictEqual((await contributor('GET', '/api/admin/pending')).status, 403);
+    assert.strictEqual((await contributor('POST', '/api/admin/stop-proposals/1/review', { decision: 'approve' })).status, 403);
+
+    const pending = (await admin('GET', '/api/admin/pending')).json;
+    assert.strictEqual(pending.stop_proposals.length, 1); // the first was replaced, so only one is open
+    assert.strictEqual(pending.stop_proposals[0].proposed.length, 3);
+    assert.strictEqual(pending.stop_proposals[0].current.length, 0);
+
+    const mine = (await contributor('GET', '/api/my-submissions')).json;
+    assert.ok(mine.stop_lists.some((s) => s.status === 'pending'));
+
+    const pid = pending.stop_proposals[0].id;
+    assert.strictEqual((await admin('POST', `/api/admin/stop-proposals/${pid}/review`, { decision: 'maybe' })).status, 400);
+    assert.strictEqual((await admin('POST', `/api/admin/stop-proposals/${pid}/review`, { decision: 'approve' })).json.status, 'approved');
+    assert.strictEqual((await admin('POST', `/api/admin/stop-proposals/${pid}/review`, { decision: 'approve' })).status, 404); // already decided
+
+    const after = (await anon('GET', '/api/search?destination=sandton')).json.results.find((r) => r.id === midrand.id);
+    assert.deepStrictEqual(after.stops.map((s) => s.name), ['Test Clinic', 'Test Mall', 'Test Town Rank']);
+    assert.strictEqual(after.stops[0].note, 'Opposite the taxi rank');
+
+    // A rejected proposal leaves the live list untouched.
+    await contributor('POST', `/api/routes/${midrand.id}/stops`, { stops: [{ name: 'Bad Idea', minutes_from_rank: 5 }] });
+    const bad = (await admin('GET', '/api/admin/pending')).json.stop_proposals[0];
+    assert.strictEqual(bad.current.length, 3);
+    await admin('POST', `/api/admin/stop-proposals/${bad.id}/review`, { decision: 'reject' });
+    const still = (await anon('GET', '/api/search?destination=sandton')).json.results.find((r) => r.id === midrand.id);
+    assert.strictEqual(still.stops.length, 3);
+  } finally { await close(); }
+});
+
+test('admin publishes stops straight away; new routes can carry stops that stay hidden until approved', async () => {
+  const { base, close } = await start();
+  try {
+    const contributor = client(base), admin = client(base), anon = client(base);
+    await contributor('POST', '/api/login', { username: 'contributor1', password: 'Contrib#2026' });
+    await admin('POST', '/api/login', { username: 'admin1', password: 'Admin#2026' });
+
+    const direct = await admin('POST', '/api/routes/4/stops', { stops: [{ name: 'Admin Stop', minutes_from_rank: 10 }] });
+    assert.strictEqual(direct.json.status, 'approved');
+    assert.ok((await anon('GET', '/api/search?destination=admin%20stop')).json.results.length === 1);
+
+    const made = await contributor('POST', '/api/ranks/1/routes', { ...route, destination: 'Stops Town', ride_minutes: 30, stops });
+    assert.strictEqual(made.status, 201);
+    assert.strictEqual((await anon('GET', '/api/search?destination=test%20mall')).json.results.length, 0); // route still pending
+    await admin('POST', `/api/admin/routes/${made.json.route_id}/review`, { decision: 'approve' });
+    const found = (await anon('GET', '/api/search?destination=test%20mall')).json.results;
+    assert.strictEqual(found.length, 1);
+    assert.strictEqual(found[0].stops.length, 3);
+
+    // Stops longer than the trip are rejected when creating too.
+    const bad = await contributor('POST', '/api/ranks/1/routes', { ...route, destination: 'Other Town', ride_minutes: 15, stops });
+    assert.strictEqual(bad.status, 400);
+  } finally { await close(); }
+});

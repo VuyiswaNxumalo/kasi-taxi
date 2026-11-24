@@ -74,7 +74,31 @@ function openDb(file = DB_PATH) {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    -- The ordered stops a route passes, so people know where to get off.
+    -- name = a landmark people recognise; note = what to do after getting off.
+    CREATE TABLE IF NOT EXISTS route_stops (
+      id                INTEGER PRIMARY KEY AUTOINCREMENT,
+      route_id          INTEGER NOT NULL REFERENCES routes(id) ON DELETE CASCADE,
+      position          INTEGER NOT NULL,
+      name              TEXT NOT NULL,
+      minutes_from_rank INTEGER NOT NULL,
+      note              TEXT,
+      is_sample         INTEGER NOT NULL DEFAULT 0,
+      UNIQUE (route_id, position)
+    );
+
+    -- A contributor's proposed stop list for a route. An admin approves it before it replaces the live list.
+    CREATE TABLE IF NOT EXISTS stop_proposals (
+      id         INTEGER PRIMARY KEY AUTOINCREMENT,
+      route_id   INTEGER NOT NULL REFERENCES routes(id) ON DELETE CASCADE,
+      stops_json TEXT NOT NULL,
+      status     TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+      created_by INTEGER REFERENCES users(id),
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_routes_rank ON routes(rank_id);
+    CREATE INDEX IF NOT EXISTS idx_stops_route ON route_stops(route_id, position);
     CREATE INDEX IF NOT EXISTS idx_reports_rank_time ON queue_reports(rank_id, created_at);
   `);
   return db;

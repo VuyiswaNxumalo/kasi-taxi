@@ -103,13 +103,35 @@ function createApp(db, options = {}) {
     return lat !== null && lng !== null ? { lat, lng } : null;
   }
 
-  function shapeRoute(row, live, loc) {
+  // Ordered stops for a set of routes, as Map(route_id -> [stops]).
+  function stopsFor(routeIds) {
+    const map = new Map();
+    if (routeIds.length === 0) return map;
+    const marks = routeIds.map(() => '?').join(',');
+    const rows = db.prepare(`SELECT id, route_id, position, name, minutes_from_rank, note, is_sample
+                             FROM route_stops WHERE route_id IN (${marks}) ORDER BY route_id, position`).all(...routeIds);
+    for (const r of rows) {
+      if (!map.has(r.route_id)) map.set(r.route_id, []);
+      map.get(r.route_id).push(r);
+    }
+    return map;
+  }
+
+  function shapeRoute(row, live, loc, stops) {
     const { lat, lng, status, ...rest } = row;
     return {
       ...rest,
+      stops: stops.get(row.id) || [],
       live: live.get(row.rank_id) || null,
       distance_km: loc ? distanceKm(loc.lat, loc.lng, lat, lng) : null,
     };
+  }
+
+  // Replace a route's live stop list (used for admins and for approved proposals).
+  function replaceStops(routeId, stops) {
+    db.prepare('DELETE FROM route_stops WHERE route_id = ?').run(routeId);
+    const ins = db.prepare('INSERT INTO route_stops (route_id, position, name, minutes_from_rank, note, is_sample) VALUES (?, ?, ?, ?, ?, 0)');
+    for (const st of stops) ins.run(routeId, st.position, st.name, st.minutes_from_rank, st.note);
   }
 
   // ---------- health ----------
@@ -176,9 +198,13 @@ function createApp(db, options = {}) {
   app.get('/api/destinations', (req, res) => {
     const q = v.cleanText(String(req.query.q ?? ''), 1, 60);
     const rows = q
-      ? db.prepare(`SELECT DISTINCT r.destination AS name FROM routes r JOIN ranks k ON k.id = r.rank_id
-                    WHERE r.status = 'approved' AND k.status = 'approved' AND instr(lower(r.destination), lower(?)) > 0
-                    ORDER BY r.destination LIMIT 8`).all(q)
+      ? db.prepare(`SELECT name FROM (
+                      SELECT r.destination AS name FROM routes r JOIN ranks k ON k.id = r.rank_id
+                        WHERE r.status = 'approved' AND k.status = 'approved' AND instr(lower(r.destination), lower(?)) > 0
+                      UNION
+                      SELECT s.name AS name FROM route_stops s JOIN routes r ON r.id = s.route_id JOIN ranks k ON k.id = r.rank_id
+                        WHERE r.status = 'approved' AND k.status = 'approved' AND instr(lower(s.name), lower(?)) > 0
+                    ) ORDER BY name LIMIT 8`).all(q, q)
       : db.prepare(`SELECT r.destination AS name, COUNT(*) AS n FROM routes r JOIN ranks k ON k.id = r.rank_id
                     WHERE r.status = 'approved' AND k.status = 'approved'
                     GROUP BY r.destination ORDER BY n DESC, r.destination LIMIT 8`).all();
@@ -212,8 +238,9 @@ function createApp(db, options = {}) {
     const rank = id && db.prepare(`SELECT id, name, area, is_sample FROM ranks WHERE id = ? AND status = 'approved'`).get(id);
     if (!rank) return res.status(404).json({ error: 'Rank not found.' });
     const live = liveByRank();
-    const routes = db.prepare(`${ROUTE_SELECT} WHERE r.rank_id = ? AND r.status = 'approved' ORDER BY r.destination`).all(id)
-      .map((row) => shapeRoute(row, live, null));
+    const rows = db.prepare(`${ROUTE_SELECT} WHERE r.rank_id = ? AND r.status = 'approved' ORDER BY r.destination`).all(id);
+    const stops = stopsFor(rows.map((r) => r.id));
+    const routes = rows.map((row) => shapeRoute(row, live, null, stops));
     res.json({ rank: { ...rank, live: live.get(id) || null }, routes });
   });
 
@@ -222,10 +249,22 @@ function createApp(db, options = {}) {
     if (!q) return res.status(400).json({ error: 'Type where you are going.' });
     const loc = userLocation(req);
     const live = liveByRank();
+    // A route matches if its final destination OR any stop on the way matches what was typed.
     const rows = db.prepare(`${ROUTE_SELECT}
-      WHERE r.status = 'approved' AND k.status = 'approved' AND instr(lower(r.destination), lower(?)) > 0`).all(q);
-    const results = rows.map((row) => shapeRoute(row, live, loc));
-    results.sort((a, b) => (a.distance_km ?? 1e9) - (b.distance_km ?? 1e9) || b.confirmations_30d - a.confirmations_30d);
+      WHERE r.status = 'approved' AND k.status = 'approved'
+        AND (instr(lower(r.destination), lower(?)) > 0
+             OR EXISTS (SELECT 1 FROM route_stops s WHERE s.route_id = r.id AND instr(lower(s.name), lower(?)) > 0))`).all(q, q);
+    const stops = stopsFor(rows.map((r) => r.id));
+    const needle = q.toLowerCase();
+    const results = rows.map((row) => {
+      const shaped = shapeRoute(row, live, loc, stops);
+      const byDestination = row.destination.toLowerCase().includes(needle);
+      const hit = shaped.stops.find((st) => st.name.toLowerCase().includes(needle));
+      return { ...shaped, match: byDestination ? 'destination' : 'stop', matched_stop: hit ? hit.id : null };
+    });
+    results.sort((a, b) =>
+      (a.match === 'destination' ? 0 : 1) - (b.match === 'destination' ? 0 : 1) ||
+      (a.distance_km ?? 1e9) - (b.distance_km ?? 1e9) || b.confirmations_30d - a.confirmations_30d);
     res.json({ results });
   });
 
@@ -241,13 +280,25 @@ function createApp(db, options = {}) {
     const route = db.prepare(`${ROUTE_SELECT} WHERE r.id = ? AND r.status = 'approved' AND k.status = 'approved'`).get(routeId);
     if (!route) return res.status(404).json({ error: 'Route not found.' });
 
+    // Optional: the stop where the person will get off. The ride then lasts only until that stop.
+    let getOff = null;
+    if (req.query.stop_id !== undefined && req.query.stop_id !== '') {
+      const stopId = v.toInt(req.query.stop_id);
+      const all = db.prepare('SELECT id, position, name, minutes_from_rank, note FROM route_stops WHERE route_id = ? ORDER BY position').all(routeId);
+      const stop = stopId && all.find((x) => x.id === stopId);
+      if (!stop) return res.status(400).json({ error: 'That stop is not on this route.' });
+      getOff = { ...stop, total_stops: all.length, say: `Please drop me at ${stop.name}.` };
+    }
+
     const now = nowSAST();
     const live = liveByRank().get(route.rank_id) || null;
-    const plan = planTrip({ route, arriveBy, nowMin: now.minutes, walkMin: walk, live });
+    const plannedRoute = getOff ? { ...route, ride_minutes: getOff.minutes_from_rank } : route;
+    const plan = planTrip({ route: plannedRoute, arriveBy, nowMin: now.minutes, walkMin: walk, live });
     res.json({
       route: { id: route.id, rank_name: route.rank_name, area: route.area, destination: route.destination, is_sample: route.is_sample },
       now: fromMin(now.minutes),
       live,
+      get_off: getOff,
       plan,
     });
   });
@@ -282,7 +333,20 @@ function createApp(db, options = {}) {
   // ---------- contributors: add ranks and routes (admins are published straight away) ----------
   const statusFor = (user) => (user.role === 'admin' ? 'approved' : 'pending');
 
-  function insertRoute(rankId, parsed, user) {
+  // Pull optional stops out of a request body and check them against the route's trip length.
+  function readStops(body, rideMinutes) {
+    if (body.stops === undefined || body.stops === null || (Array.isArray(body.stops) && body.stops.length === 0)) return { value: null };
+    return v.parseStops(body.stops, rideMinutes);
+  }
+
+  function insertRoute(rankId, parsed, user, stops = null) {
+    const id = insertRouteRow(rankId, parsed, user);
+    // The route itself is moderated, so its stops stay hidden until the route is approved.
+    if (stops) replaceStops(id, stops);
+    return id;
+  }
+
+  function insertRouteRow(rankId, parsed, user) {
     return Number(db.prepare(`INSERT INTO routes
       (rank_id, destination, fare_rands, first_taxi, last_taxi, ride_minutes, peak_start, peak_end, peak_wait_min, status, is_sample, created_by)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`)
@@ -299,17 +363,20 @@ function createApp(db, options = {}) {
     if ((req.body.lat ?? '') !== '' && lat === null) return res.status(400).json({ error: 'Latitude looks wrong for South Africa.' });
     if ((req.body.lng ?? '') !== '' && lng === null) return res.status(400).json({ error: 'Longitude looks wrong for South Africa.' });
 
-    let parsedRoute = null;
+    let parsedRoute = null, parsedStops = null;
     if (req.body.route) {
       const p = v.parseRoute(req.body.route);
       if (p.error) return res.status(400).json({ error: p.error });
       parsedRoute = p.value;
+      const st = readStops(req.body.route, parsedRoute.ride_minutes);
+      if (st.error) return res.status(400).json({ error: st.error });
+      parsedStops = st.value;
     }
 
     const result = tx(() => {
       const rankId = Number(db.prepare(`INSERT INTO ranks (name, area, lat, lng, status, is_sample, created_by) VALUES (?, ?, ?, ?, ?, 0, ?)`)
         .run(name, area, lat, lng, statusFor(req.user), req.user.id).lastInsertRowid);
-      const routeId = parsedRoute ? insertRoute(rankId, parsedRoute, req.user) : null;
+      const routeId = parsedRoute ? insertRoute(rankId, parsedRoute, req.user, parsedStops) : null;
       return { rankId, routeId };
     });
     res.status(201).json({ rank_id: result.rankId, route_id: result.routeId, status: statusFor(req.user) });
@@ -326,14 +393,38 @@ function createApp(db, options = {}) {
     const dup = db.prepare(`SELECT id FROM routes WHERE rank_id = ? AND status IN ('approved','pending') AND lower(destination) = lower(?)`).get(rankId, p.value.destination);
     if (dup) return res.status(409).json({ error: 'That route already exists at this rank. Use "Still true" to confirm it instead.' });
 
-    const routeId = insertRoute(rankId, p.value, req.user);
+    const st = readStops(req.body, p.value.ride_minutes);
+    if (st.error) return res.status(400).json({ error: st.error });
+    const routeId = tx(() => insertRoute(rankId, p.value, req.user, st.value));
     res.status(201).json({ route_id: routeId, status: statusFor(req.user) });
+  });
+
+  // Propose (or, for admins, publish) the stop list of an existing public route.
+  app.post('/api/routes/:id/stops', requireRole('contributor'), (req, res) => {
+    const routeId = v.toInt(req.params.id);
+    const route = routeId && db.prepare(`SELECT r.id, r.ride_minutes FROM routes r JOIN ranks k ON k.id = r.rank_id WHERE r.id = ? AND r.status = 'approved' AND k.status = 'approved'`).get(routeId);
+    if (!route) return res.status(404).json({ error: 'Route not found.' });
+    const p = v.parseStops(req.body.stops, route.ride_minutes);
+    if (p.error) return res.status(400).json({ error: p.error });
+
+    if (req.user.role === 'admin') {
+      tx(() => replaceStops(routeId, p.value));
+      return res.status(201).json({ status: 'approved' });
+    }
+    tx(() => {
+      // One open proposal per person per route: a new one replaces their old one.
+      db.prepare(`DELETE FROM stop_proposals WHERE route_id = ? AND created_by = ? AND status = 'pending'`).run(routeId, req.user.id);
+      db.prepare('INSERT INTO stop_proposals (route_id, stops_json, created_by) VALUES (?, ?, ?)').run(routeId, JSON.stringify(p.value), req.user.id);
+    });
+    res.status(201).json({ status: 'pending' });
   });
 
   app.get('/api/my-submissions', requireRole('contributor'), (req, res) => {
     const ranks = db.prepare('SELECT id, name, area, status FROM ranks WHERE created_by = ? ORDER BY id DESC').all(req.user.id);
     const routes = db.prepare(`SELECT r.id, k.name AS rank_name, r.destination, r.status FROM routes r JOIN ranks k ON k.id = r.rank_id WHERE r.created_by = ? ORDER BY r.id DESC`).all(req.user.id);
-    res.json({ ranks, routes });
+    const stopLists = db.prepare(`SELECT p.id, k.name AS rank_name, r.destination, p.status FROM stop_proposals p
+      JOIN routes r ON r.id = p.route_id JOIN ranks k ON k.id = r.rank_id WHERE p.created_by = ? ORDER BY p.id DESC`).all(req.user.id);
+    res.json({ ranks, routes, stop_lists: stopLists });
   });
 
   // ---------- admin: review submissions ----------
@@ -346,9 +437,16 @@ function createApp(db, options = {}) {
       byRank.get(rt.rank_id).push(rt);
     }
     const pendingRankIds = new Set(ranks.map((r) => r.id));
+    const stopMap = stopsFor(routeRows.map((r) => r.id));
+    const withStops = ({ lat, lng, ...x }) => ({ ...x, stops: stopMap.get(x.id) || [] });
+    const proposalRows = db.prepare(`SELECT p.id, p.route_id, p.stops_json, u.username AS submitted_by, k.name AS rank_name, r.destination
+      FROM stop_proposals p JOIN routes r ON r.id = p.route_id JOIN ranks k ON k.id = r.rank_id LEFT JOIN users u ON u.id = p.created_by
+      WHERE p.status = 'pending' ORDER BY p.id`).all();
+    const current = stopsFor(proposalRows.map((p) => p.route_id));
     res.json({
-      ranks: ranks.map((r) => ({ ...r, routes: (byRank.get(r.id) || []).map(({ lat, lng, ...x }) => x) })),
-      routes: routeRows.filter((r) => !pendingRankIds.has(r.rank_id)).map(({ lat, lng, ...x }) => x),
+      ranks: ranks.map((r) => ({ ...r, routes: (byRank.get(r.id) || []).map(withStops) })),
+      routes: routeRows.filter((r) => !pendingRankIds.has(r.rank_id)).map(withStops),
+      stop_proposals: proposalRows.map(({ stops_json, ...p }) => ({ ...p, proposed: JSON.parse(stops_json), current: current.get(p.route_id) || [] })),
     });
   });
 
@@ -368,6 +466,18 @@ function createApp(db, options = {}) {
       res.json({ id, status });
     };
   }
+  app.post('/api/admin/stop-proposals/:id/review', requireRole('admin'), (req, res) => {
+    const id = v.toInt(req.params.id);
+    const decision = req.body.decision;
+    if (!['approve', 'reject'].includes(decision)) return res.status(400).json({ error: 'Decision must be approve or reject.' });
+    const prop = id && db.prepare(`SELECT id, route_id, stops_json FROM stop_proposals WHERE id = ? AND status = 'pending'`).get(id);
+    if (!prop) return res.status(404).json({ error: 'Not found.' });
+    tx(() => {
+      if (decision === 'approve') replaceStops(prop.route_id, JSON.parse(prop.stops_json));
+      db.prepare('UPDATE stop_proposals SET status = ? WHERE id = ?').run(decision === 'approve' ? 'approved' : 'rejected', id);
+    });
+    res.json({ id, status: decision === 'approve' ? 'approved' : 'rejected' });
+  });
   app.post('/api/admin/ranks/:id/review', requireRole('admin'), review('ranks'));
   app.post('/api/admin/routes/:id/review', requireRole('admin'), review('routes'));
 

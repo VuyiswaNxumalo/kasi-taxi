@@ -32,6 +32,43 @@ const SAMPLE_RANKS = [
   ]],
 ];
 
+// Sample stops, keyed by "rank name|destination". Also made up: landmarks and minutes are examples only.
+// [stop name, minutes from the rank, what to do after getting off]
+const SAMPLE_STOPS = {
+  'Sample Rank A (Ivory Park)|Rosebank': [
+    ['Tembisa Hospital', 12, 'Hospital is across the road'],
+    ['Midrand Gautrain Station', 30, 'Change here for the train to Rosebank'],
+    ['Sandton City', 42, 'Ask the marshal for the Rosebank taxi'],
+    ['Rosebank Mall', 55, 'Last stop. Walk 3 min to the Gautrain station'],
+  ],
+  'Sample Rank A (Ivory Park)|Sandton': [
+    ['Midrand Gautrain Station', 25, null],
+    ['Sandton City', 45, 'Last stop. The mall entrance is next to the rank'],
+  ],
+  'Sample Rank D (Siyabuswa)|Marble Hall': [
+    ['Groblersdal Rank', 40, 'Many people change taxis here'],
+    ['Marble Hall Spar', 55, 'Say "Spar" so the driver knows where to stop'],
+    ['Marble Hall Taxi Rank', 60, 'Last stop'],
+  ],
+  'Sample Rank C (Cosmo City)|Johannesburg CBD': [
+    ['Randburg Rank', 25, 'Change here for taxis to Sandton'],
+    ['Maponya Corner', 40, 'Close to the Park Station walkway'],
+    ['Noord Street Rank', 50, 'Last stop. Park Station is a 5 min walk'],
+  ],
+};
+
+function seedStops(db) {
+  if (db.prepare('SELECT COUNT(*) AS n FROM route_stops').get().n > 0) return;
+  const find = db.prepare(`SELECT r.id FROM routes r JOIN ranks k ON k.id = r.rank_id WHERE k.name = ? AND r.destination = ? AND r.is_sample = 1`);
+  const ins = db.prepare('INSERT INTO route_stops (route_id, position, name, minutes_from_rank, note, is_sample) VALUES (?, ?, ?, ?, ?, 1)');
+  for (const [key, stops] of Object.entries(SAMPLE_STOPS)) {
+    const [rank, dest] = key.split('|');
+    const row = find.get(rank, dest);
+    if (!row) continue;
+    stops.forEach(([name, minutes, note], i) => ins.run(row.id, i + 1, name, minutes, note));
+  }
+}
+
 function seedIfEmpty(db) {
   const hasUsers = db.prepare('SELECT COUNT(*) AS n FROM users').get().n > 0;
   if (!hasUsers) {
@@ -52,6 +89,7 @@ function seedIfEmpty(db) {
       for (const r of routes) insRoute.run(rankId, ...r);
     }
   }
+  seedStops(db);
 }
 
 module.exports = { seedIfEmpty, TEST_USERS };
