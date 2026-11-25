@@ -55,12 +55,28 @@ Needs Node.js 22.13 or newer.
 ```bash
 npm install
 npm start          # http://localhost:3000
-npm test           # 31 tests: planner logic, API and permissions, and the screens
+npm test           # 35 tests: planner logic, API and permissions, the data loader, and the screens
 ```
 
 The database is a single SQLite file (`kasi-taxi.db`), created and seeded on first start.
 
 Optional environment variables: `PORT`, `DB_PATH`, and `SEED_COMMUTER_PW`, `SEED_CONTRIBUTOR_PW`, `SEED_ADMIN_PW` to change the seeded passwords.
+
+## Adding your own real taxi data
+
+The ranks you see in the demo are made up and marked SAMPLE. Real ones come from people who have been there. You have two ways to add them:
+
+1. **In the app.** Log in as a contributor or admin, open **Add**, and fill in the form. Contributor entries wait for an admin to approve them.
+2. **In a file (best for entering many at once).** Copy the shape in `data/ranks.example.json` into `data/ranks.json` and fill in what you saw yourself. The server checks every entry with the same rules as the Add form and loads them as real, approved data every time it starts. Bad entries are skipped and the reason is printed in the terminal, so one typo never stops the app. Because the file lives in git, your data survives free-host restarts.
+
+```bash
+nano data/ranks.json     # add entries, save
+npm start                # watch the terminal: "Loaded 2 ranks and 5 routes from ranks.json"
+```
+
+Only enter what you have seen or confirmed yourself. A route with no stops is fine; leave `stops` out and the app will say that stops have not been added yet.
+
+The list of Gauteng townships and towns used on the front page and in the Add form is `data/gauteng-areas.json`. It lists places, not taxi ranks, and was written from general knowledge, so fix any spelling or grouping that is wrong for your area.
 
 ## Deploy for free (Render)
 
@@ -81,9 +97,11 @@ auth.js          Password hashing (scrypt) and sessions
 seed.js          Sample ranks and the three test accounts
 lib/plan.js      The "when should I leave?" calculation (pure functions)
 lib/queue.js     Turns recent reports into one summary (mode of one-report-per-person)
+lib/importer.js  Loads and checks real ranks from data/ranks.json on every start
+data/            gauteng-areas.json (places), ranks.json (your real data), ranks.example.json (template)
 lib/validate.js  Input checks for everything that comes from the browser (including stop lists)
 lib/ratelimit.js Simple in-memory limiter for logins and sign-ups
-public/          The mobile-first front end: plain HTML, CSS and JavaScript
+public/          The mobile-first front end: plain HTML, CSS and JavaScript, plus public/img (original SVG illustration and icons)
 tests/           Planner, API and browser-style UI tests
 ```
 

@@ -1,0 +1,24 @@
+[
+  {
+    "name": "EXAMPLE ONLY: copy this shape, then replace every value with what you saw yourself",
+    "area": "Your township",
+    "lat": null,
+    "lng": null,
+    "routes": [
+      {
+        "destination": "Place the taxi goes to",
+        "fare_rands": 20,
+        "first_taxi": "05:00",
+        "last_taxi": "19:00",
+        "ride_minutes": 40,
+        "peak_start": "06:00",
+        "peak_end": "08:00",
+        "peak_wait_min": 20,
+        "stops": [
+          { "name": "A landmark people know", "minutes_from_rank": 15, "note": "What to do after getting off (optional)" },
+          { "name": "The last stop", "minutes_from_rank": 40 }
+        ]
+      }
+    ]
+  }
+]

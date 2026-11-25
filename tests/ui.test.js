@@ -16,12 +16,14 @@ async function startServer() {
 }
 
 // A browser tab with its own cookie jar.
-async function openPage(base) {
+async function openPage(base, { slow = [] } = {}) {
   let cookie = '';
   const dom = await JSDOM.fromURL(base + '/', {
     runScripts: 'dangerously', resources: 'usable', pretendToBeVisual: true,
     beforeParse(window) {
       window.fetch = async (url, opts = {}) => {
+        const delay = slow.find(([part]) => String(url).includes(part));
+        if (delay) await new Promise((r) => setTimeout(r, delay[1]));
         const res = await fetch(new URL(url, base), { ...opts, headers: { ...(opts.headers || {}), ...(cookie ? { cookie } : {}) } });
         const set = res.headers.get('set-cookie');
         if (set) { const c = set.split(';')[0]; cookie = c === 'sid=' ? '' : c; }
@@ -66,8 +68,8 @@ test('visitor: search, see sample warning, plan a trip, and is sent to log in to
   const { base, close } = await startServer();
   const page = await openPage(base);
   try {
-    await page.waitFor(() => page.all('.chip-button').length > 0, 'popular destinations');
-    page.all('.chip-button').find((b) => b.textContent === 'Rosebank').click();
+    await page.waitFor(() => page.all('.hero .chip-button').length > 0, 'popular destinations');
+    page.all('.hero .chip-button').find((b) => b.textContent === 'Rosebank').click();
     await page.waitFor(() => page.all('article.card').length > 0, 'result cards');
     assert.match(page.text(), /Sample Rank A/);
     assert.ok(page.all('.badge').some((b) => b.textContent === 'SAMPLE'), 'sample badge shown');
@@ -110,8 +112,8 @@ test('commuter: logs in through the UI, reports a queue, sees it on the rank, an
     await page.waitFor(() => /Long queue · 1 person/.test(page.text()), 'live chip after reporting');
 
     page.button('Search').click();
-    await page.waitFor(() => page.all('.chip-button').length > 0, 'search page');
-    page.all('.chip-button')[0].click();
+    await page.waitFor(() => page.all('.hero .chip-button').length > 0, 'search page');
+    page.all('.hero .chip-button')[0].click();
     await page.waitFor(() => page.all('article.card').length > 0, 'results');
     page.button('Still true ✓').click();
     await page.waitFor(() => /Confirmed by 1 person/.test(page.text()), 'confirmation counted');
@@ -143,14 +145,14 @@ test('contributor submits, admin reviews, public sees it; hostile text is shown 
     admin.button('Review').click();
     await admin.waitFor(() => admin.text().includes('New rank:'), 'pending card');
     assert.ok(admin.text().includes('<img src=x'), 'hostile text is displayed literally');
-    assert.strictEqual(admin.doc.querySelector('#view img'), null, 'no image element was created');
+    assert.strictEqual(admin.doc.querySelector('#view article img, #view img[src="x"]'), null, 'no image element was created');
     assert.strictEqual(admin.window.__xss, undefined, 'script did not run');
     admin.button('Approve').click();
     await admin.waitFor(() => admin.text().includes('Nothing to review'), 'queue emptied');
 
     visitor.submit(visitor.doc.querySelector('#view form'));
     await visitor.waitFor(() => visitor.text().includes('Evil'), 'public after approval');
-    assert.strictEqual(visitor.doc.querySelector('#view img'), null);
+    assert.strictEqual(visitor.doc.querySelector('#view article img, #view img[src="x"]'), null);
     assert.strictEqual(visitor.window.__xss, undefined);
   } finally { contributor.close(); admin.close(); visitor.close(); await close(); }
 });
@@ -260,14 +262,77 @@ test('contributor adds stops, admin approves, newcomer sees them; hostile stop t
     assert.match(admin.text(), /1\. Randburg Clinic, 8 min, Clinic is behind the garage/);
     assert.match(admin.text(), /No stops listed yet/);
     assert.ok(admin.text().includes('<img src=x'), 'hostile text shown literally');
-    assert.strictEqual(admin.doc.querySelector('#view img'), null);
+    assert.strictEqual(admin.doc.querySelector('#view article img, #view img[src="x"]'), null);
     assert.strictEqual(admin.window.__xss, undefined);
     admin.button('Approve').click();
     await admin.waitFor(() => admin.text().includes('Nothing to review'), 'approved');
 
     visitor.submit(visitor.doc.querySelector('#view form'));
     await visitor.waitFor(() => /passes Randburg Clinic: stop 1 of 3/.test(visitor.text()), 'public after approval');
-    assert.strictEqual(visitor.doc.querySelector('#view img'), null);
+    assert.strictEqual(visitor.doc.querySelector('#view article img, #view img[src="x"]'), null);
     assert.strictEqual(visitor.window.__xss, undefined);
   } finally { contributor.close(); admin.close(); visitor.close(); await close(); }
+});
+
+test('front page: hero, how it works, areas of Gauteng; area chips open the ranks list', async () => {
+  const { base, close } = await startServer();
+  const page = await openPage(base);
+  try {
+    assert.ok(page.doc.querySelector('.hero img.hero-img'), 'hero picture');
+    assert.ok(page.doc.querySelector('.hero-img').getAttribute('alt').length > 10, 'picture has a real description');
+    assert.match(page.text(), /How it works/);
+    assert.strictEqual(page.all('.step').length, 3);
+    assert.match(page.text(), /Why Kasi Taxi exists/);
+    await page.waitFor(() => page.all('details.region').length === 5, 'five regions');
+    const summary = page.all('details.region summary').map((e) => e.textContent).join(' | ');
+    assert.match(summary, /Soweto and Johannesburg/);
+    assert.match(summary, /Tembisa and Ekurhuleni/);
+
+    // Sample Ivory Park ranks make "Ivory Park" show a count; an area nobody has added is grey.
+    const chips = page.all('.chip-row .chip');
+    const ivory = chips.find((c) => c.textContent.startsWith('Ivory Park'));
+    assert.match(ivory.textContent, /Ivory Park · 2/);
+    assert.ok(ivory.classList.contains('chip-has'));
+    const katlehong = chips.find((c) => c.textContent === 'Katlehong');
+    assert.ok(katlehong.classList.contains('chip-empty'));
+
+    ivory.click();
+    await page.waitFor(() => page.doc.querySelector('#rq') && page.all('article.card').length === 2, 'ranks filtered to the area');
+    assert.strictEqual(page.doc.querySelector('#rq').value, 'Ivory Park');
+
+    // An area with no ranks explains itself.
+    page.button('Search').click();
+    await page.waitFor(() => page.all('.chip-row .chip').length > 0, 'home again');
+    page.all('.chip-row .chip').find((c) => c.textContent === 'Katlehong').click();
+    await page.waitFor(() => /No ranks are listed in "Katlehong" yet/.test(page.text()), 'empty area message');
+  } finally { page.close(); await close(); }
+});
+
+test('add form suggests Gauteng areas so names stay consistent', async () => {
+  const { base, close } = await startServer();
+  const page = await openPage(base);
+  try {
+    await page.login('contributor1', 'Contrib#2026');
+    page.button('Add').click();
+    await page.waitFor(() => page.doc.querySelector('#area-list'), 'area list');
+    const options = page.all('#area-list option').map((o) => o.getAttribute('value'));
+    assert.ok(options.includes('Soweto') && options.includes('Mamelodi') && options.includes('Sebokeng'));
+    assert.ok(options.length > 90);
+    assert.strictEqual(page.doc.querySelector('#rarea').getAttribute('list'), 'area-list');
+  } finally { page.close(); await close(); }
+});
+
+test('on a slow connection, searching before the popular places load does not wipe what you are doing', async () => {
+  const { base, close } = await startServer();
+  const page = await openPage(base, { slow: [['/api/destinations', 700]] });
+  try {
+    page.set('#dest', 'Randburg');
+    page.submit(page.doc.querySelector('#view form'));
+    await page.waitFor(() => page.all('article.card').length > 0, 'results');
+    page.button('When should I leave?').click();
+    await page.waitFor(() => page.doc.querySelector('.plan'), 'plan form open');
+    await new Promise((r) => setTimeout(r, 1200)); // let the slow request finish
+    assert.ok(page.doc.querySelector('.plan'), 'the open plan form is still there');
+    assert.ok(page.all('.hero .chip-button').length > 0, 'popular places still load');
+  } finally { page.close(); await close(); }
 });

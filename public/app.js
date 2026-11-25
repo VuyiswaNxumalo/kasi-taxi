@@ -277,6 +277,33 @@ function planResult(res, arriveBy) {
     res.route.is_sample ? h('p', { class: 'muted' }, 'This route is sample data. Real times may differ.') : null);
 }
 
+// ---------- front page pieces ----------
+function howItWorks() {
+  const step = (icon, title, text) => h('li', { class: 'step' },
+    h('img', { src: `img/${icon}.svg`, alt: '', width: 48, height: 48 }),
+    h('div', {}, h('h3', {}, title), h('p', { class: 'muted' }, text)));
+  return h('section', { class: 'section' },
+    h('h2', {}, 'How it works'),
+    h('ol', { class: 'steps' },
+      step('step-search', 'Search where you are going', 'Type a town, suburb or landmark. You see the ranks and taxis that go there, or pass it on the way.'),
+      step('step-stops', 'See the stops', 'Know where to get off and what to say to the driver, so you do not end up in the wrong place.'),
+      step('step-clock', 'Know when to leave', 'Tell us when you must arrive. We count the queue, the ride and your walk, and tell you when to leave home.')));
+}
+
+async function loadAreas(box) {
+  try {
+    const { regions } = await api('GET', '/areas');
+    box.replaceChildren(...regions.map((g) => {
+      const listed = g.areas.filter((a) => a.ranks > 0).length;
+      return h('details', { class: 'region' },
+        h('summary', {}, h('div', {}, h('span', { class: 'region-name' }, g.name), h('span', { class: 'region-count muted' }, `${listed} of ${g.areas.length} areas have ranks listed`))),
+        h('div', { class: 'chip-row' }, g.areas.map((a) =>
+          h('button', { type: 'button', class: 'chip chip-button' + (a.ranks ? ' chip-has' : ' chip-empty'), onclick: () => go('ranks', { rankQuery: a.name }) },
+            a.ranks ? `${a.name} · ${a.ranks}` : a.name))));
+    }));
+  } catch { box.replaceChildren(); /* the areas list is a bonus */ }
+}
+
 // ---------- views ----------
 async function viewSearch() {
   const input = h('input', { id: 'dest', type: 'search', list: 'dest-list', autocomplete: 'off', placeholder: 'e.g. Rosebank', value: state.query || '', enterkeyhint: 'search' });
@@ -316,31 +343,57 @@ async function viewSearch() {
     }, 250);
   });
 
+  const areasBox = h('div');
   root.replaceChildren(
-    h('h2', {}, 'Where are you going?'),
-    h('form', { onsubmit: (ev) => { ev.preventDefault(); run(); } },
-      h('div', { class: 'field' }, h('label', { for: 'dest' }, 'Destination (town, suburb or place)'), input, datalist),
-      h('button', { type: 'submit', class: 'btn btn-primary btn-wide' }, 'Find taxis')),
-    h('p', { class: 'muted' }, 'Popular:'),
-    chips,
-    h('p', {}, h('button', { type: 'button', class: 'link', onclick: () => askLocation(() => { if (input.value.trim()) run(); }) }, state.loc ? 'Location on: nearest ranks first' : 'Use my location to show the nearest ranks first'),
-      h('span', { class: 'muted' }, ' Your location is only used to sort results. It is not saved.')),
-    results);
+    h('section', { class: 'hero' },
+      h('img', { class: 'hero-img', src: 'img/hero.svg', alt: 'A minibus taxi waiting at a rank at sunrise, with people queuing beside it', width: 640, height: 340 }),
+      h('div', { class: 'hero-text' },
+        h('p', { class: 'eyebrow' }, 'New to the area?'),
+        h('h2', { class: 'hero-title' }, 'Where are you going?'),
+        h('p', { class: 'hero-sub' }, 'Find the right taxi rank, the stop to get off at, and when to leave home, before your first trip.'),
+        h('form', { onsubmit: (ev) => { ev.preventDefault(); run(); } },
+          h('div', { class: 'field' }, h('label', { for: 'dest' }, 'Destination (town, suburb or place)'), input, datalist),
+          h('button', { type: 'submit', class: 'btn btn-primary btn-wide' }, 'Find taxis')),
+        h('p', { class: 'muted' }, 'Popular:'),
+        chips,
+        h('p', {}, h('button', { type: 'button', class: 'link', onclick: () => askLocation(() => { if (input.value.trim()) run(); }) }, state.loc ? 'Location on: nearest ranks first' : 'Use my location to show the nearest ranks first'),
+          h('span', { class: 'muted' }, ' Your location is only used to sort results. It is not saved.')))),
+    results,
+    howItWorks(),
+    h('section', { class: 'section' },
+      h('h2', {}, 'Find your area'),
+      h('p', { class: 'muted' }, 'Tap your township or town to see the ranks listed there. A number means ranks are listed. Grey areas are waiting for someone who knows them to add one.'),
+      areasBox),
+    h('section', { class: 'section story' },
+      h('h2', {}, 'Why Kasi Taxi exists'),
+      h('p', {}, 'It started with newcomers in Ivory Park, Siyabuswa and Cosmo City who all said the same thing: nobody could tell them which rank to use, where to get off, or how long the queue would be.'),
+      h('p', { class: 'muted' }, 'Rank and route details are added by people who use them and checked by an admin. Entries marked SAMPLE are examples, not verified facts.')));
+
+  loadAreas(areasBox);
+  // Show the last search straight away. Doing this after the popular-places request would re-draw
+  // the results later and wipe anything the person had already opened on a slow connection.
+  if (input.value.trim()) run();
 
   try {
     const { destinations } = await api('GET', '/destinations');
     chips.replaceChildren(...destinations.map((d) => h('button', { type: 'button', class: 'chip chip-button', onclick: () => { input.value = d; run(d); } }, d)));
   } catch { /* optional */ }
-  if (input.value.trim()) run();
 }
 
 async function viewRanks() {
-  const q = h('input', { id: 'rq', type: 'search', placeholder: 'Search by area or rank name', autocomplete: 'off' });
+  const q = h('input', { id: 'rq', type: 'search', placeholder: 'Search by area or rank name', autocomplete: 'off', value: state.rankQuery || '' });
+  state.rankQuery = '';
   const list = h('div', { 'aria-live': 'polite' });
 
   async function load() {
     const { ranks } = await api('GET', `/ranks?q=${encodeURIComponent(q.value.trim())}${locQuery()}`);
-    if (ranks.length === 0) return list.replaceChildren(h('div', { class: 'empty' }, 'No ranks found. Try a different area.'));
+    if (ranks.length === 0) {
+      const term = q.value.trim();
+      return list.replaceChildren(h('div', { class: 'empty' },
+        h('p', {}, term ? `No ranks are listed in "${term}" yet.` : 'No ranks found.'),
+        h('p', { class: 'muted' }, 'Taxi information here is added by people who know their area. If you know a rank here, you can add it.'),
+        atLeast('contributor') ? h('button', { type: 'button', class: 'btn btn-primary', onclick: () => go('add') }, 'Add a rank') : null));
+    }
     list.replaceChildren(...ranks.map((r) => h('article', { class: 'card' },
       h('div', { class: 'card-head' },
         h('div', {}, h('h3', {}, r.name), h('p', { class: 'muted' }, `${r.area}${r.distance_km != null ? ` · ${r.distance_km} km away` : ''}`)),
@@ -429,11 +482,13 @@ function timeField(id, label, props = {}) {
 
 async function viewAdd() {
   const { ranks } = await api('GET', '/ranks');
+  const { regions } = await api('GET', '/areas').catch(() => ({ regions: [] }));
+  const areaList = h('datalist', { id: 'area-list' }, regions.flatMap((g) => g.areas.map((a) => h('option', { value: a.name }))));
   const pick = h('select', { id: 'rankpick' }, h('option', { value: 'new' }, '+ A rank that is not listed yet'), ranks.map((r) => h('option', { value: r.id }, `${r.name} (${r.area})`)));
   const newRank = h('fieldset', {},
     h('legend', {}, 'New rank'),
     h('div', { class: 'field' }, h('label', { for: 'rname' }, 'Rank name'), h('input', { id: 'rname', maxlength: 60, placeholder: 'e.g. Main rank next to the clinic' })),
-    h('div', { class: 'field' }, h('label', { for: 'rarea' }, 'Area'), h('input', { id: 'rarea', maxlength: 60, placeholder: 'e.g. Ivory Park' })),
+    h('div', { class: 'field' }, h('label', { for: 'rarea' }, 'Area'), h('input', { id: 'rarea', maxlength: 60, list: 'area-list', placeholder: 'e.g. Ivory Park' }), areaList, h('p', { class: 'hint' }, 'Pick from the list so people can find it, or type your own.')),
     h('div', { class: 'row' },
       h('div', { class: 'field' }, h('label', { for: 'rlat' }, 'Latitude (optional)'), h('input', { id: 'rlat', inputmode: 'decimal' })),
       h('div', { class: 'field' }, h('label', { for: 'rlng' }, 'Longitude (optional)'), h('input', { id: 'rlng', inputmode: 'decimal' }))),

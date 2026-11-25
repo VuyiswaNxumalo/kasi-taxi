@@ -1,7 +1,9 @@
 // Sample data so the app is usable on first run.
 // EVERYTHING here is made up for demonstration. Ranks, fares and times are NOT verified facts.
 // Real data is meant to come from commuters and local contributors using the app.
+const path = require('node:path');
 const { hashPassword } = require('./auth');
+const { loadRanksFile } = require('./lib/importer');
 
 const TEST_USERS = [
   { username: 'commuter1',    display_name: 'Test Commuter',    role: 'commuter',    password: process.env.SEED_COMMUTER_PW    || 'Commuter#2026' },
@@ -90,6 +92,13 @@ function seedIfEmpty(db) {
     }
   }
   seedStops(db);
+
+  // Real entries you collected yourself live in data/ranks.json and are loaded on every start.
+  const file = process.env.RANKS_FILE || path.join(__dirname, 'data', 'ranks.json');
+  const report = loadRanksFile(db, file);
+  if (report.ranksAdded || report.routesAdded) console.log(`Loaded ${report.ranksAdded} ranks and ${report.routesAdded} routes from ${path.basename(file)}`);
+  for (const e of report.errors) console.warn(`data/ranks.json: ${e}`);
+  return report;
 }
 
 module.exports = { seedIfEmpty, TEST_USERS };

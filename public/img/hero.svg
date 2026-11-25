@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 340" role="img" aria-label="A minibus taxi waiting at a rank at sunrise, with people queuing beside it">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ff9f43"/>
+      <stop offset="0.55" stop-color="#ffd27a"/>
+      <stop offset="1" stop-color="#fff1c2"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="340" fill="url(#sky)"/>
+  <circle cx="470" cy="205" r="92" fill="#fff6d6" opacity=".55"/>
+  <circle cx="470" cy="205" r="58" fill="#fffbe8"/>
+  <!-- distant skyline -->
+  <g fill="#8a5a2b" opacity=".28">
+    <rect x="18" y="170" width="46" height="110"/><rect x="70" y="140" width="34" height="140"/>
+    <rect x="110" y="182" width="52" height="98"/><rect x="168" y="120" width="30" height="160"/>
+    <rect x="204" y="160" width="44" height="120"/><rect x="540" y="150" width="40" height="130"/>
+    <rect x="586" y="184" width="44" height="96"/>
+  </g>
+  <!-- small township houses -->
+  <g>
+    <rect x="262" y="226" width="70" height="54" fill="#d9a066"/><path d="M254 228 L297 196 L340 228 Z" fill="#a8452d"/>
+    <rect x="286" y="246" width="20" height="34" fill="#6b3a1e"/>
+    <rect x="344" y="236" width="56" height="44" fill="#e3b77f"/><path d="M338 238 L372 214 L406 238 Z" fill="#7d3a26"/>
+  </g>
+  <!-- ground -->
+  <rect y="280" width="640" height="60" fill="#34332f"/>
+  <rect y="276" width="640" height="8" fill="#5a5953"/>
+  <g fill="#f2efe4" opacity=".8"><rect x="30" y="314" width="60" height="6" rx="3"/><rect x="170" y="314" width="60" height="6" rx="3"/><rect x="310" y="314" width="60" height="6" rx="3"/><rect x="450" y="314" width="60" height="6" rx="3"/><rect x="590" y="314" width="50" height="6" rx="3"/></g>
+
+  <!-- rank sign -->
+  <rect x="58" y="150" width="8" height="130" fill="#2b2a27"/>
+  <rect x="18" y="112" width="88" height="42" rx="8" fill="#1d1d1b"/>
+  <text x="62" y="141" text-anchor="middle" font-family="system-ui, sans-serif" font-size="24" font-weight="800" fill="#ffc20e">RANK</text>
+
+  <!-- the minibus taxi -->
+  <g>
+    <ellipse cx="368" cy="292" rx="150" ry="9" fill="#000" opacity=".25"/>
+    <path d="M216 282 V196 Q216 176 236 176 H412 Q432 176 446 196 L488 238 Q500 248 500 262 V282 Z" fill="#ffc20e"/>
+    <rect x="216" y="236" width="284" height="10" fill="#1d1d1b" opacity=".85"/>
+    <rect x="216" y="262" width="284" height="12" fill="#e6a900"/>
+    <!-- windows -->
+    <g fill="#26333b">
+      <rect x="232" y="190" width="52" height="38" rx="6"/><rect x="292" y="190" width="52" height="38" rx="6"/>
+      <rect x="352" y="190" width="52" height="38" rx="6"/>
+      <path d="M414 190 H428 Q436 190 442 198 L466 228 H414 Z"/>
+    </g>
+    <g fill="#fff" opacity=".22"><rect x="238" y="194" width="14" height="30" rx="4"/><rect x="298" y="194" width="14" height="30" rx="4"/><rect x="358" y="194" width="14" height="30" rx="4"/></g>
+    <!-- sliding door line, handle, light -->
+    <rect x="318" y="232" width="2" height="48" fill="#1d1d1b" opacity=".35"/>
+    <rect x="326" y="250" width="14" height="4" rx="2" fill="#1d1d1b" opacity=".6"/>
+    <rect x="492" y="246" width="12" height="14" rx="3" fill="#fff6d6"/>
+    <rect x="212" y="252" width="8" height="14" rx="2" fill="#c0392b"/>
+    <!-- roof sign -->
+    <rect x="296" y="160" width="68" height="18" rx="4" fill="#1d1d1b"/>
+    <text x="330" y="174" text-anchor="middle" font-family="system-ui, sans-serif" font-size="13" font-weight="800" fill="#ffc20e">TAXI</text>
+    <!-- wheels -->
+    <g><circle cx="270" cy="282" r="26" fill="#1d1d1b"/><circle cx="270" cy="282" r="11" fill="#cfcabd"/>
+       <circle cx="440" cy="282" r="26" fill="#1d1d1b"/><circle cx="440" cy="282" r="11" fill="#cfcabd"/></g>
+  </g>
+
+  <!-- people queuing -->
+  <g>
+    <g transform="translate(112 0)"><circle cx="0" cy="214" r="12" fill="#6b3a1e"/><path d="M-14 280 V234 Q-14 224 0 224 Q14 224 14 234 V280 Z" fill="#2f6f5f"/><rect x="-14" y="268" width="10" height="12" fill="#1d1d1b"/><rect x="4" y="268" width="10" height="12" fill="#1d1d1b"/></g>
+    <g transform="translate(148 0)"><circle cx="0" cy="220" r="11" fill="#8a5a3b"/><path d="M-13 280 V238 Q-13 229 0 229 Q13 229 13 238 V280 Z" fill="#b5483a"/><rect x="-13" y="268" width="9" height="12" fill="#1d1d1b"/><rect x="4" y="268" width="9" height="12" fill="#1d1d1b"/></g>
+    <g transform="translate(184 0)"><circle cx="0" cy="216" r="12" fill="#4a2c17"/><path d="M-14 280 V236 Q-14 226 0 226 Q14 226 14 236 V280 Z" fill="#3f5fa8"/><rect x="-14" y="268" width="10" height="12" fill="#1d1d1b"/><rect x="4" y="268" width="10" height="12" fill="#1d1d1b"/></g>
+  </g>
+</svg>

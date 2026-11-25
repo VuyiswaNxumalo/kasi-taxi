@@ -368,3 +368,68 @@ test('admin publishes stops straight away; new routes can carry stops that stay 
     assert.strictEqual(bad.status, 400);
   } finally { await close(); }
 });
+
+// ---------- areas and the real-data file ----------
+test('areas endpoint lists Gauteng regions and counts ranks per area; no duplicates', async () => {
+  const { base, close } = await start();
+  try {
+    const call = client(base);
+    const { status, json } = await call('GET', '/api/areas');
+    assert.strictEqual(status, 200);
+    assert.strictEqual(json.regions.length, 5);
+    const all = json.regions.flatMap((g) => g.areas);
+    assert.ok(all.length > 90);
+    assert.strictEqual(new Set(all.map((a) => a.name.toLowerCase())).size, all.length);
+    assert.strictEqual(all.find((a) => a.name === 'Ivory Park').ranks, 2); // two sample ranks
+    assert.strictEqual(all.find((a) => a.name === 'Katlehong').ranks, 0);
+    // Pending ranks must not inflate the count.
+    const contributor = client(base);
+    await contributor('POST', '/api/login', { username: 'contributor1', password: 'Contrib#2026' });
+    await contributor('POST', '/api/ranks', { name: 'Pending Katlehong Rank', area: 'Katlehong' });
+    assert.strictEqual((await call('GET', '/api/areas')).json.regions.flatMap((g) => g.areas).find((a) => a.name === 'Katlehong').ranks, 0);
+  } finally { await close(); }
+});
+
+test('data file loader: adds valid entries as real (not sample) data, skips bad ones with reasons, runs twice safely', async () => {
+  const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+  const { loadRanksFile } = require('../lib/importer');
+  const db = openDb(':memory:');
+  seedIfEmpty(db);
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'kasi-')), 'ranks.json');
+  fs.writeFileSync(file, JSON.stringify([
+    { name: 'Loader Rank', area: 'Katlehong', routes: [{
+      destination: 'Loader Town', fare_rands: 22, first_taxi: '05:00', last_taxi: '19:00', ride_minutes: 40,
+      peak_start: '06:00', peak_end: '08:00', peak_wait_min: 20,
+      stops: [{ name: 'Loader Clinic', minutes_from_rank: 15, note: 'Opposite the clinic' }, { name: 'Loader Town Rank', minutes_from_rank: 40 }],
+    }] },
+    { name: 'No Area Rank' },
+    { name: 'Bad Times Rank', area: 'Soweto', routes: [{ destination: 'Nowhere', first_taxi: '19:00', last_taxi: '05:00', ride_minutes: 30 }] },
+    { name: 'Bad Stops Rank', area: 'Soweto', routes: [{ destination: 'Short Trip', first_taxi: '05:00', last_taxi: '19:00', ride_minutes: 10, stops: [{ name: 'Too Far Away', minutes_from_rank: 30 }] }] },
+  ]));
+  const first = loadRanksFile(db, file);
+  assert.strictEqual(first.ranksAdded, 1);
+  assert.strictEqual(first.routesAdded, 1);
+  assert.strictEqual(first.skipped, 3);
+  assert.strictEqual(first.errors.length, 3);
+  assert.match(first.errors.join('\n'), /needs a name/);
+  assert.match(first.errors.join('\n'), /last taxi must be later/);
+  assert.match(first.errors.join('\n'), /1 to 10/);
+
+  const rank = db.prepare(`SELECT * FROM ranks WHERE name = 'Loader Rank'`).get();
+  assert.strictEqual(rank.status, 'approved');
+  assert.strictEqual(rank.is_sample, 0);
+  assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM ranks WHERE name IN (?, ?)').get('Bad Times Rank', 'Bad Stops Rank').n, 0); // nothing half-written
+  assert.strictEqual(db.prepare('SELECT COUNT(*) AS n FROM route_stops WHERE is_sample = 0').get().n, 2);
+
+  const second = loadRanksFile(db, file);
+  assert.strictEqual(second.ranksAdded, 0);
+  assert.strictEqual(second.routesAdded, 0);
+  assert.strictEqual(db.prepare(`SELECT COUNT(*) AS n FROM ranks WHERE name = 'Loader Rank'`).get().n, 1);
+
+  // A missing or broken file never crashes the server.
+  assert.deepStrictEqual(loadRanksFile(db, path.join(os.tmpdir(), 'does-not-exist.json')).errors, []);
+  fs.writeFileSync(file, '{ not json');
+  assert.match(loadRanksFile(db, file).errors[0], /Could not read/);
+  fs.writeFileSync(file, '{"a":1}');
+  assert.match(loadRanksFile(db, file).errors[0], /must contain a list/);
+});

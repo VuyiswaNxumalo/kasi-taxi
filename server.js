@@ -9,6 +9,7 @@ const { summarizeReports } = require('./lib/queue');
 const { rateLimit } = require('./lib/ratelimit');
 const { nowSAST } = require('./lib/time');
 const v = require('./lib/validate');
+const AREAS = require('./data/gauteng-areas.json');
 
 const QUEUE_REPORT_TTL_MIN = 45;   // a report stops counting after this long
 const REPORT_COOLDOWN_MIN = 5;     // same user, same rank: one report per 5 minutes
@@ -266,6 +267,17 @@ function createApp(db, options = {}) {
       (a.match === 'destination' ? 0 : 1) - (b.match === 'destination' ? 0 : 1) ||
       (a.distance_km ?? 1e9) - (b.distance_km ?? 1e9) || b.confirmations_30d - a.confirmations_30d);
     res.json({ results });
+  });
+
+  // ---------- public: areas of Gauteng, with how many ranks we know in each ----------
+  app.get('/api/areas', (req, res) => {
+    const known = db.prepare(`SELECT area FROM ranks WHERE status = 'approved'`).all().map((r) => r.area.toLowerCase());
+    res.json({
+      regions: AREAS.regions.map((g) => ({
+        name: g.name,
+        areas: g.areas.map((a) => ({ name: a, ranks: known.filter((k) => k.includes(a.toLowerCase())).length })),
+      })),
+    });
   });
 
   // ---------- public: when should I leave? ----------

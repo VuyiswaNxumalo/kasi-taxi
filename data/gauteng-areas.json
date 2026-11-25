@@ -1,0 +1,45 @@
+{
+  "note": "Townships, areas and towns of Gauteng, written from general knowledge. Spellings and groupings may need correcting by someone who lives there. This is a list of PLACES, not of taxi ranks.",
+  "regions": [
+    {
+      "name": "Soweto and Johannesburg",
+      "areas": [
+        "Soweto", "Orlando East", "Orlando West", "Meadowlands", "Dobsonville", "Diepkloof", "Pimville", "Jabavu",
+        "Dube", "Naledi", "Protea Glen", "Chiawelo", "Mofolo", "Zola", "Emdeni", "Tladi", "Zondi", "Moroka",
+        "Senaoane", "Kliptown", "Doornkop", "Braamfischerville", "Slovo Park", "Freedom Park", "Eldorado Park",
+        "Lenasia", "Orange Farm", "Ennerdale", "Finetown", "Alexandra", "Diepsloot", "Cosmo City",
+        "Westbury", "Coronationville", "Riverlea", "Newclare", "Bosmont", "Noordgesig"
+      ]
+    },
+    {
+      "name": "Tembisa and Ekurhuleni",
+      "areas": [
+        "Tembisa", "Ivory Park", "Winnie Mandela", "Rabie Ridge", "Kaalfontein", "Clayville", "Esangweni",
+        "Katlehong", "Vosloorus", "Thokoza", "Palm Ridge", "Daveyton", "Etwatwa", "Duduza", "Kwa-Thema",
+        "Tsakane", "Wattville", "Actonville", "Reiger Park", "Payneville", "Langaville",
+        "Kempton Park", "Edenvale", "Germiston", "Boksburg", "Benoni", "Brakpan", "Springs", "Alberton", "Nigel"
+      ]
+    },
+    {
+      "name": "Pretoria and Tshwane",
+      "areas": [
+        "Soshanguve", "Mamelodi", "Atteridgeville", "Mabopane", "Ga-Rankuwa", "Hammanskraal", "Winterveldt",
+        "Temba", "Eersterust", "Olievenhoutbosch", "Laudium", "Refilwe", "Mahube Valley", "Pretoria CBD", "Centurion"
+      ]
+    },
+    {
+      "name": "West Rand",
+      "areas": [
+        "Kagiso", "Mohlakeng", "Bekkersdal", "Khutsong", "Munsieville", "Zuurbekom", "Toekomsrus",
+        "Westonaria", "Randfontein", "Krugersdorp", "Carletonville", "Roodepoort"
+      ]
+    },
+    {
+      "name": "Sedibeng (south)",
+      "areas": [
+        "Evaton", "Sebokeng", "Sharpeville", "Boipatong", "Bophelong", "Ratanda", "Residensia",
+        "Vereeniging", "Vanderbijlpark", "Meyerton", "Heidelberg"
+      ]
+    }
+  ]
+}
