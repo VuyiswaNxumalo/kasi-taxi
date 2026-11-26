@@ -346,7 +346,7 @@ async function viewSearch() {
   const areasBox = h('div');
   root.replaceChildren(
     h('section', { class: 'hero' },
-      h('img', { class: 'hero-img', src: 'img/hero.svg', alt: 'A minibus taxi waiting at a rank at sunrise, with people queuing beside it', width: 640, height: 340 }),
+      h('img', { class: 'hero-img', src: 'img/hero.jpg', alt: 'Minibus taxis at a taxi rank in South Africa', width: 640, height: 340 }),
       h('div', { class: 'hero-text' },
         h('p', { class: 'eyebrow' }, 'New to the area?'),
         h('h2', { class: 'hero-title' }, 'Where are you going?'),
